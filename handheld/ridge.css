@@ -36,6 +36,12 @@ td { min-width: 4.7rem; }
 .feedback,.error { padding: .65rem; background: #e1eee3; border-left: .23rem solid #4f8361; }
 .error { background: #fff2d9; border-color: #955e1f; color: #683b16; }
 .mobile { max-width: 580px; margin: 0 auto; }
+.stops { margin: .6rem 0; padding-left: 1.2rem; display: grid; gap: .45rem; }
+.stops li { padding: .45rem .6rem; background: #eef2e4; border-radius: .4rem; }
+.stops li.skipped { background: #f3e7d4; }
+.stops p { margin: .15rem 0 0; }
+.forms { display: grid; gap: .9rem; }
+.forms form { padding: .65rem; border: 1px dashed #759480; border-radius: .45rem; }
 canvas { display: block; width: 100%; height: auto; border: 1px solid #cbd3bd; }
 [hidden] { display: none; }
 details { padding: .35rem 0; }

@@ -188,3 +188,38 @@ test('路线与确认使用同一个快照，选择其他趟时不能看到同�
   assert.equal(evidence.events[0].trip,'T0001');
   assert.equal(evidence.next,null);
 }));
+
+test('联运报价、两处签收和停送通过同一办理号体系回放', async () => withApp(async ({ get,post }) => {
+  const quote = await (await get('/api/chain?plot=N1&second=N2&vehicle=V2&from=0')).json();
+  assert.equal(quote.reason,null);
+  assert.equal(quote.route.leg.nodes[0],'N1');
+  const samePlot = await get('/api/chain?plot=N1&second=N1&vehicle=V2&from=0');
+  assert.equal(samePlot.status,422);
+  const body = { action:'reserve', revision:0, plot:'N1', second:'N2', vehicle:'V2',
+    slot:0, liters:200, secondLiters:150, note:'山腰连坡顶' };
+  const first = await post('chain-book-1',body);
+  assert.equal(first.status,201);
+  assert.equal((await first.json()).id,'T0001');
+  const replay = await post('chain-book-1',body);
+  assert.equal(replay.status,200);
+  const round = await (await get('/api/vehicle/V2')).json();
+  assert.equal(round.trip.chain,true);
+  assert.equal(round.trip.stops.length,2);
+  assert.equal(round.trip.actions[0].id,'draw');
+  await post('chain-draw',{ action:'draw', revision:1, id:'T0001', at:3, note:'装水' });
+  await post('chain-first',{ action:'deliver', revision:2, id:'T0001', at:48, actual:120, note:'山腰部分拒收' });
+  const afterFirst = await (await get('/api/vehicle/V2')).json();
+  assert.deepEqual(afterFirst.trip.actions.map(row => row.id),['relay','skip']);
+  assert.equal(afterFirst.trip.actions[0].id,'relay');
+  assert.equal(afterFirst.trip.stops[0].actual,120);
+  assert.equal(afterFirst.trip.stops[1].actual,0);
+  await post('chain-second',{ action:'relay', revision:3, id:'T0001', at:83, actual:150, note:'坡顶签收' });
+  await post('chain-back',{ action:'settle', revision:4, id:'T0001', at:125, back:75, note:'余水回井' });
+  const statement = await (await get('/api/settlement?trip=T0001')).json();
+  assert.equal(statement.chain,true);
+  assert.deepEqual(statement.amounts.stops.map(row => [row.received,row.skipped]),
+    [[120,false],[150,false]]);
+  const csv = await (await get('/api/water.csv?trip=T0001&version=5')).text();
+  assert.match(csv,/第二处/);
+  assert.match(csv,/次处实送/);
+}));

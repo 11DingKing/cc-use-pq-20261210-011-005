@@ -4,10 +4,19 @@ import { load } from './transport.js';
 function routeDetails(data) {
   if (!data.trip) return text('可从井边任务中选择一趟查看推荐去回路线。');
   const names = new Map(data.locations.map(entry => [entry.id, entry.name]));
-  return table('推荐路线', ['方向', '节点', '行车时间'], [
-    ['上山', data.trip.out.nodes.map(id => names.get(id)).join(' → '), data.trip.out.minutes + ' 分钟'],
-    ['回井', data.trip.back.nodes.map(id => names.get(id)).join(' → '), data.trip.back.minutes + ' 分钟'],
-  ]);
+  const label = nodes => nodes.map(id => names.get(id)).join(' → ');
+  const rows = [
+    ['上山', label(data.trip.out.nodes), data.trip.out.minutes + ' 分钟'],
+  ];
+  if (data.trip.leg) {
+    rows.push(['第一处到第二处', label(data.trip.leg.nodes), data.trip.leg.minutes + ' 分钟']);
+    rows.push(['第二处回井', label(data.trip.back.nodes), data.trip.back.minutes + ' 分钟']);
+    rows.push(['若第二处停送，第一处回井', label(data.trip.backFirst.nodes),
+      data.trip.backFirst.minutes + ' 分钟']);
+  } else {
+    rows.push(['回井', label(data.trip.back.nodes), data.trip.back.minutes + ' 分钟']);
+  }
+  return table('推荐路线', ['方向', '节点', '行车时间'], rows);
 }
 export async function show(main, signal) {
   const id = new URLSearchParams(location.search).get('trip');
@@ -25,7 +34,7 @@ export async function show(main, signal) {
       const draw = () => renderMap(canvas, data, legend.value === 'all');
       draw();
       legend.addEventListener('change', draw);
-      panel.replaceChildren(data.trip ? field('图示方向', legend) : null, canvas);
+      panel.replaceChildren(...[data.trip ? field('图示方向', legend) : null, canvas].filter(Boolean));
       display.hidden = true;
     } catch (error) {
       if (!signal.aborted) panel.replaceChildren(status(error.message, true));

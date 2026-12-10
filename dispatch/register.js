@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { allocation } from './candidates.js';
+import { allocation, chainQuote } from './candidates.js';
 import { settlement } from './settlement.js';
 import { freshDay, record } from './shift.js';
 import { key, ensure } from './input.js';
@@ -54,6 +54,7 @@ export function register(filename) {
     settlement: (id) => settlement(current(), id),
     routes: (id) => mapSnapshot(current(), id),
     allocation: (from) => allocation(current(), from),
+    chainQuote: (options) => chainQuote(current(), options),
     history(params) {
       const day = current();
       return historyPage(day, { ...params, version: params.version ?? day.revision });

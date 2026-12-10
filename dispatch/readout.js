@@ -1,6 +1,14 @@
-import { fleet, locations, plots, points, roads, station, vehicles } from '../watershed/terrain.js';
+import { areas, fleet, locations, plots, points, roads, station, vehicles } from '../watershed/terrain.js';
 import { integer, selected } from './input.js';
 import { continuing, phaseNames, shortfall, totals } from './quantities.js';
+
+function stopView(trip, stop, index) {
+  return {
+    index, plot: stop.plot, plotName: points[stop.plot].name,
+    liters: stop.liters, actual: stop.actual, at: stop.at,
+    skipped: stop.skipped ?? false,
+  };
+}
 
 function dispatchView(trip) {
   return {
@@ -8,10 +16,55 @@ function dispatchView(trip) {
     vehicle: trip.vehicle, display: fleet[trip.vehicle].name, phase: phaseNames[trip.status],
     liters: trip.liters, status: trip.status, slot: trip.slot, until: trip.until,
     actual: trip.actual, returned: trip.returned, loss: trip.loss, cargo: trip.cargo,
+    chain: Array.isArray(trip.stops),
+    stops: Array.isArray(trip.stops) ? trip.stops.map((stop, index) => stopView(trip, stop, index)) : undefined,
   };
 }
 
+function chainActions(trip, minute) {
+  const stops = trip.stops;
+  if (trip.status === 'reserved') {
+    const from = Math.max(trip.slot, minute);
+    const to = trip.slot + trip.loadMinutes;
+    return from <= to ? [{ id: 'draw', from, to, name: '井口取水' }] : [];
+  }
+  if (trip.status === 'loaded') {
+    return [{ id: 'deliver', from: Math.max(minute, trip.drawnAt + trip.route.out.minutes),
+      to: areas[stops[0].plot].before, key: 'actual', max: stops[0].liters,
+      plot: stops[0].plot, name: '第一处确认实送' }];
+  }
+  if (trip.status === 'delivered' && stops[1].at === null) {
+    const second = stops[1];
+    const earliest = trip.deliveredAt + trip.route.watering + trip.route.leg.minutes;
+    const before = areas[second.plot].before;
+    const actions = [];
+    const belowMinimum = trip.cargo < areas[second.plot].minimum;
+    const live = minute <= before && trip.cargo > 0 && !belowMinimum;
+    if (live) {
+      actions.push({ id: 'relay', from: Math.max(minute, earliest), to: before, key: 'actual',
+        max: Math.min(second.liters, trip.cargo), plot: second.plot, name: '第二处确认实送' });
+    }
+    // 停送入口始终可填，真正的资格由后端按提交的现场时间与余水裁决
+    let reason = null;
+    if (minute > before) reason = 'late';
+    else if (trip.cargo === 0) reason = 'empty';
+    else if (belowMinimum) reason = 'minimum';
+    actions.push({ id: 'skip', from: Math.max(minute, earliest), to: 1440,
+      plot: second.plot, eligible: live, reason, name: '第二处停送登记' });
+    return actions;
+  }
+  if (trip.status === 'delivered') {
+    const stop = stops[1];
+    const backFrom = stop.skipped ? trip.route.backFirst : trip.route.back;
+    const origin = stop.skipped ? stops[0].at : stop.at;
+    return [{ id: 'settle', from: Math.max(minute, origin + backFrom.minutes),
+      key: 'back', max: trip.cargo, name: '结清回井' }];
+  }
+  return [];
+}
+
 function actions(trip, minute) {
+  if (Array.isArray(trip.stops)) return chainActions(trip, minute);
   if (trip.status === 'reserved') {
     const from = Math.max(trip.slot, minute);
     const to = trip.slot + trip.loadMinutes;
@@ -36,7 +89,14 @@ export function vehicleSnapshot(day, id) {
   return {
     revision: day.revision, minute: day.now, id, vehicle: vehicle.name,
     pending: queue.length, expired: expired.length, title: station.title,
-    trip: trip ? { ...dispatchView(trip), route: trip.route.names, actions: actions(trip, day.now) } : null,
+    trip: trip ? {
+      ...dispatchView(trip), route: trip.route.names,
+      routeLegs: Array.isArray(trip.stops) ? {
+        out: trip.route.out.minutes, leg: trip.route.leg.minutes,
+        back: trip.route.back.minutes, backFirst: trip.route.backFirst.minutes,
+      } : undefined,
+      actions: actions(trip, day.now),
+    } : null,
   };
 }
 
@@ -58,7 +118,11 @@ export function mapSnapshot(day, id) {
   const trip = id ? selected(day.trips, id, '任务') : null;
   return {
     revision: day.revision, locations, roads,
-    trip: trip && { ...dispatchView(trip), out: trip.route.out, back: trip.route.back },
+    trip: trip && {
+      ...dispatchView(trip),
+      out: trip.route.out, back: trip.route.back,
+      leg: trip.route.leg ?? null, backFirst: trip.route.backFirst ?? null,
+    },
     plotWater: totals(day).byPlot,
   };
 }
@@ -93,11 +157,13 @@ export function evidenceCsv(day, options) {
   const version = integer(options.version, '证据版本', 0, day.revision);
   if (options.trip) selected(day.trips, options.trip, '任务');
   const fields = ['seq','trip','plot','vehicle','label','at','amount','available','inTransit','accounted','note'];
+  const stopLabel = row => row.stop === 1 ? '第一处' : row.stop === 2 ? '第二处' : '';
   const rows = [
     ['证据版本', version, '办理范围', options.trip || '全班'],
-    ['版本','任务','地块','车辆','动作','现场分钟','水量（升）','可预约（升）','车载（升）','总量（升）','说明'],
+    ['版本','任务','地块','车辆','动作','交收处','现场分钟','水量（升）','可预约（升）','车载（升）','总量（升）','说明'],
     ...day.events.filter(row => row.seq <= version && (!options.trip || row.trip === options.trip))
-      .map(row => fields.map(field => row[field])),
+      .map(row => [row.seq, row.trip, row.plot, row.vehicle, row.label, stopLabel(row),
+        row.at, row.amount, row.available, row.inTransit, row.accounted, row.note]),
   ];
-  return '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  return '﻿' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
 }

@@ -55,6 +55,12 @@ function query(store, req, res, path, params) {
   }
   if (path === '/api/desk') return reply(res, 200, store.desk());
   if (path === '/api/options') return reply(res, 200, store.allocation(opt(params, 'from')));
+  if (path === '/api/chain') {
+    return reply(res, 200, store.chainQuote({
+      plot: params.get('plot'), second: params.get('second'),
+      vehicle: params.get('vehicle'), from: opt(params, 'from'),
+    }));
+  }
   const trip = params.get('trip');
   if (path === '/api/settlement') return reply(res, 200, store.settlement(trip));
   if (path === '/api/map') return reply(res, 200, store.routes(trip));

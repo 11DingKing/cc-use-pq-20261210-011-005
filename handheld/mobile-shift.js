@@ -1,35 +1,76 @@
-import { anchor, box, button, field, h, number, status, submit, time } from './dom.js';
+import { anchor, box, button, field, h, number, select, status, submit, time } from './dom.js';
 import { api, send } from './transport.js';
+
+const skipReasons = {
+  late: '实际到达晚于第二处收水时限',
+  empty: '车上已无余水可供第二处',
+  minimum: '余水低于第二处起送量',
+};
 
 function actionForm(snapshot, step, submitAction) {
   const timeBox = number('at', step.from, step.from, step.to ?? 1440);
   const remark = h('input', { name: 'note', maxlength: 100, required: true });
-  const amount = step.key ? number('liters', step.max, 0, step.max) : null;
+  const amount = step.key ? number('liters', step.max, step.id === 'relay' ? 1 : 0, step.max) : null;
   const go = button(step.name, 'submit');
+  const amountLabel = step.id === 'settle' ? '回井升数' : '实送升数';
+  const reasonSelect = step.id === 'skip' ? select('reason', [
+    ['late', skipReasons.late], ['empty', skipReasons.empty], ['minimum', skipReasons.minimum],
+  ], step.reason ?? 'late') : null;
+  const disabledHint = step.id === 'skip' && step.eligible
+    ? status('第二处当前仍应履行；如确已晚到、无水或余水低于起送量，按实际情况选择原因提交，由调度台裁决。') : null;
   const form = h('form', {},
     field('现场分钟', timeBox),
-    amount && field(step.key === 'actual' ? '实送升数' : '回井升数', amount),
-    field('办理说明', remark), go);
+    amount && field(amountLabel, amount),
+    reasonSelect && field('停送原因', reasonSelect),
+    field('办理说明', remark), disabledHint, go);
   submit(form, go, data => submitAction({
     action: step.id, revision: snapshot.revision, id: snapshot.trip.id,
     at: Number(data.get('at')), note: data.get('note'),
     ...(step.key ? { [step.key]: Number(data.get('liters')) } : {}),
+    ...(step.id === 'skip' ? { reason: data.get('reason') } : {}),
   }));
   return form;
+}
+
+function stopLines(trip) {
+  if (!trip.chain || !trip.stops) return null;
+  return h('ol', { class: 'stops' }, trip.stops.map((stop, index) =>
+    h('li', { class: stop.skipped ? 'skipped' : '' }, h('strong', {}, '第' + (index + 1) + '处 · ' + stop.plotName),
+      h('p', { class: 'minor' }, '承诺 ' + stop.liters + ' 升 · 实送 '
+        + (stop.at === null ? '待办理' : stop.skipped ? '停送 0 升' : stop.actual + ' 升')
+        + (stop.at !== null ? ' · ' + time(stop.at) : '')))));
+}
+
+function nextStopNotice(trip) {
+  if (!trip.chain || trip.status !== 'delivered' || trip.stops[1].at !== null) return null;
+  const relay = trip.actions.find(step => step.id === 'relay');
+  const skip = trip.actions.find(step => step.id === 'skip');
+  if (!relay) {
+    return status('第二处已不再具备履行条件：' + skipReasons[skip.reason] + '，请在下方登记停送后回井。', true);
+  }
+  return h('p', { class: 'minor' }, '第二处仍应履行：最早 ' + time(relay.from)
+    + ' 可签收，当前余水 ' + trip.cargo + ' 升，最多可交 ' + relay.max + ' 升。');
 }
 
 function tripCard(snapshot, submitAction) {
   const trip = snapshot.trip;
   if (!trip) return box(h('h2', {}, '暂无待办'), h('p', {}, '井边完成预约后会在此显示。'));
-  return box(h('h2', {}, trip.plotName), h('p', { class: 'phase' }, trip.phase + ' · ' + trip.id),
+  const drawWindow = trip.status === 'reserved' && trip.actions[0]?.to !== undefined;
+  const forms = trip.actions.length
+    ? trip.actions.map(step => actionForm(snapshot, step, submitAction))
+    : [status('取水窗口已过，请由井边撤回后另约。', true)];
+  return box(h('h2', {}, trip.plotName + (trip.chain ? ' 等两处交收' : '')),
+    h('p', { class: 'phase' }, trip.phase + ' · ' + trip.id),
     h('dl', { class: 'inline' }, [
-      ['预约', trip.liters + ' 升'], ['车载', trip.cargo + ' 升'], ['实送', trip.actual + ' 升'], ['取水窗口', time(trip.slot)],
+      ['预约', trip.liters + ' 升'], ['车载', trip.cargo + ' 升'],
+      ['实送', trip.actual + ' 升'], ['取水窗口', time(trip.slot)],
     ].map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))),
+    stopLines(trip),
     h('p', { class: 'minor' }, trip.route.join(' → ')),
-    trip.actions[0]?.to !== undefined && h('p', { class: 'minor' },
+    drawWindow && h('p', { class: 'minor' },
       '本趟可从 ' + time(trip.actions[0].from) + ' 取水，最迟 ' + time(trip.actions[0].to) + '。'),
-    trip.actions.length ? actionForm(snapshot, trip.actions[0], submitAction)
-      : status('取水窗口已过，请由井边撤回后另约。', true));
+    nextStopNotice(trip),
+    h('div', { class: 'forms' }, forms));
 }
 
 export async function mobile(main, vehicle, signal) {
@@ -46,7 +87,7 @@ export async function mobile(main, vehicle, signal) {
 
   function paint() {
     heading.textContent = snapshot?.vehicle ?? '车辆任务';
-    work.replaceChildren(snapshot ? tripCard(snapshot, submitAction) : null);
+    work.replaceChildren(...(snapshot ? [tripCard(snapshot, submitAction)] : []));
     region.dataset.revision = String(snapshot?.revision ?? '');
     connection.textContent = snapshot
       ? '井边记录至 ' + time(snapshot.minute) + ' · 本车预约 ' + snapshot.pending + ' 趟' + (snapshot.expired ? ' · 过期 ' + snapshot.expired + ' 趟' : '') : '';
@@ -71,7 +112,7 @@ export async function mobile(main, vehicle, signal) {
   }
 
   function pendingMessage(message) {
-    messages.replaceChildren(status(message, true), pending ? retryControl() : null);
+    messages.replaceChildren(...[status(message, true), pending ? retryControl() : null].filter(Boolean));
     if (pending) work.querySelector('button[type=submit]')?.setAttribute('aria-disabled', 'true');
   }
 

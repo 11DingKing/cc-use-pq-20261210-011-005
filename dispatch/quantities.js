@@ -6,8 +6,13 @@ export const phaseNames = {
   reserved: '已预约', loaded: '已取水', delivered: '已送达', closed: '已回井', cancelled: '已撤回',
 };
 export const actionNames = {
-  reserve: '预约补水', cancel: '撤回预约', draw: '井口取水', deliver: '地块实送', settle: '车辆回井',
+  reserve: '预约补水', cancel: '撤回预约', draw: '井口取水',
+  deliver: '地块实送', relay: '次处实送', skip: '次处停送', settle: '车辆回井',
 };
+
+export function tripStops(trip) {
+  return trip.stops ?? [{ plot: trip.plot, liters: trip.liters, actual: trip.actual }];
+}
 
 export function totals(day) {
   let reserved = 0;
@@ -16,15 +21,21 @@ export function totals(day) {
   let lost = 0;
   const area = Object.fromEntries(plots.map(row => [row.id, { promised: 0, delivered: 0 }]));
   for (const trip of Object.values(day.trips)) {
-    const row = area[trip.plot];
+    const stops = tripStops(trip);
     if (trip.status === 'reserved') {
-      reserved += trip.liters;
-      row.promised += trip.liters;
+      for (const stop of stops) {
+        reserved += stop.liters;
+        area[stop.plot].promised += stop.liters;
+      }
     }
-    if (trip.status === 'loaded') row.promised += trip.liters;
+    if (trip.status === 'loaded') {
+      for (const stop of stops) area[stop.plot].promised += stop.liters;
+    }
     if (trip.status === 'loaded' || trip.status === 'delivered') onTruck += trip.cargo;
-    row.delivered += trip.actual;
-    delivered += trip.actual;
+    for (const stop of stops) {
+      area[stop.plot].delivered += stop.actual;
+      delivered += stop.actual;
+    }
     lost += trip.loss;
   }
   return {

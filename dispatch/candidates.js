@@ -1,5 +1,5 @@
 import { areas, fleet, plots, points, station, vehicles } from '../watershed/terrain.js';
-import { itinerary } from '../watershed/pathfinder.js';
+import { chainItinerary, itinerary } from '../watershed/pathfinder.js';
 import { ensure, integer, selected } from './input.js';
 import { continuing, shortfall, totals } from './quantities.js';
 
@@ -41,6 +41,40 @@ export function quote(day, options, accounting = totals(day)) {
   return { ...common, ...range, route, reason: null };
 }
 
+export function chainQuote(day, options, accounting = totals(day)) {
+  const first = selected(areas, options.plot, '第一地块');
+  const second = selected(areas, options.second, '第二地块');
+  const vehicle = selected(fleet, options.vehicle, '车辆');
+  ensure(second.id !== first.id, 'plot', '两处交收需选择不同地块', 422);
+  const from = integer(options.from, '取水时段', day.now, 1440);
+  const firstDemand = shortfall(first, accounting);
+  const secondDemand = shortfall(second, accounting);
+  const route = chainItinerary(first, second, vehicle);
+  const firstMinimum = Math.min(first.minimum, firstDemand.open);
+  const secondMinimum = Math.min(second.minimum, secondDemand.open);
+  const common = {
+    plot: first.id, second: second.id, name: points[first.id].name,
+    secondName: points[second.id].name, vehicle: vehicle.id, route, from,
+    firstDemand, secondDemand, firstMinimum, secondMinimum,
+    firstCapacity: Math.min(firstDemand.open, vehicle.tank - secondMinimum, accounting.usable - secondMinimum),
+    secondCapacity: Math.min(secondDemand.open, vehicle.tank - firstMinimum, accounting.usable - firstMinimum),
+  };
+  if (!route) return { ...common, reason: 'route', revision: day.revision };
+  if (!firstDemand.open || !secondDemand.open) return { ...common, reason: 'met', revision: day.revision };
+  const totalCapacity = Math.min(firstDemand.open + secondDemand.open, vehicle.tank, accounting.usable);
+  if (totalCapacity < firstMinimum + secondMinimum) {
+    return { ...common, reason: 'water', revision: day.revision };
+  }
+  const range = timeRange(day, vehicle, from, route);
+  if (range.reason) return { ...common, ...range, revision: day.revision };
+  const firstArrival = range.at + range.load + route.out.minutes;
+  const secondArrival = firstArrival + route.watering + route.leg.minutes;
+  if (firstArrival > first.before || secondArrival > second.before || range.end > station.close) {
+    return { ...common, ...range, reason: 'late', revision: day.revision };
+  }
+  return { ...common, ...range, reason: null, revision: day.revision };
+}
+
 export function allocation(day, from = day.now) {
   integer(from, '取水时段', day.now, 1440);
   const accounting = totals(day);
@@ -57,5 +91,16 @@ export function authorizeReservation(day, raw) {
   ensure(!quoteAt.reason, quoteAt.reason, '该组合目前不可预约', 409, quoteAt);
   ensure(quoteAt.at === raw.slot, 'occupied', '车辆已在所选时间预约，查看建议取水时间', 409, quoteAt);
   integer(raw.liters, '预留水量', quoteAt.minimum, quoteAt.capacity);
+  return quoteAt;
+}
+
+export function authorizeChain(day, raw) {
+  const quoteAt = chainQuote(day, {
+    plot: raw.plot, second: raw.second, vehicle: raw.vehicle, from: raw.slot,
+  });
+  ensure(!quoteAt.reason, quoteAt.reason, '该联运组合目前不可预约', 409, quoteAt);
+  ensure(quoteAt.at === raw.slot, 'occupied', '车辆已在所选时间预约，查看建议取水时间', 409, quoteAt);
+  integer(raw.liters, '第一处预留水量', quoteAt.firstMinimum, quoteAt.firstCapacity);
+  integer(raw.secondLiters, '第二处预留水量', quoteAt.secondMinimum, quoteAt.secondCapacity);
   return quoteAt;
 }

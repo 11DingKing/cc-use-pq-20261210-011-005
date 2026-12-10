@@ -16,8 +16,8 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload();
 });
 window.addEventListener('pagehide', () => scope.abort(), { once: true });
-mast.replaceChildren(h('strong', {}, '山地补水'), !sub && h('nav', { 'aria-label': '调度导航' },
-  anchor('/', '井边调度'), anchor('/map', '路况图'), anchor('/history', '班次证据')));
+mast.replaceChildren(...[h('strong', {}, '山地补水'), !sub && h('nav', { 'aria-label': '调度导航' },
+  anchor('/', '井边调度'), anchor('/map', '路况图'), anchor('/history', '班次证据'))].filter(Boolean));
 async function openPage() {
   if (sub) return mobile(main, sub[1], scope.signal);
   if (Object.hasOwn(routes, path)) {

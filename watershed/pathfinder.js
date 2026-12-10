@@ -45,3 +45,19 @@ export function itinerary(area, vehicle, graph = roads) {
     names: out.nodes.map(id => points[id].name),
   };
 }
+
+export function chainItinerary(first, second, vehicle, graph = roads) {
+  const out = pathBetween(station.well, first.id, vehicle, graph);
+  const leg = pathBetween(first.id, second.id, vehicle, graph);
+  const back = pathBetween(second.id, station.well, vehicle, graph);
+  const backFirst = pathBetween(first.id, station.well, vehicle, graph);
+  if (!out || !leg || !back || !backFirst) return null;
+  const watering = 16;
+  const names = [...out.nodes, ...leg.nodes.slice(1), ...back.nodes.slice(1)]
+    .map(id => points[id].name);
+  return {
+    out, leg, back, backFirst, watering,
+    elapsed: out.minutes + watering + leg.minutes + watering + back.minutes,
+    names,
+  };
+}

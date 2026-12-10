@@ -45,7 +45,12 @@ export function renderMap(canvas, data, showBack) {
   }
   if (data.trip) {
     paths(ctx, data.trip.out.nodes, point, colors.route, false);
-    if (showBack) paths(ctx, data.trip.back.nodes, point, colors.returnRoute, true);
+    if (data.trip.leg) {
+      paths(ctx, data.trip.leg.nodes, point, colors.dry, false);
+      if (showBack) paths(ctx, data.trip.back.nodes, point, colors.returnRoute, true);
+    } else if (showBack) {
+      paths(ctx, data.trip.back.nodes, point, colors.returnRoute, true);
+    }
   }
   ctx.font = '15px sans-serif';
   ctx.textBaseline = 'middle';
